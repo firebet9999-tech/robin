@@ -1,0 +1,92 @@
+name: Build RaceMenu Atelier
+
+"on":
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Install xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+
+      - name: Install project dependencies
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force lib | Out-Null
+
+          git clone --depth 1 --branch ng https://github.com/alandtse/CommonLibVR.git lib/CommonLibSSE-NG
+
+          git clone --depth 1 https://github.com/QTR-Modding/SKSE-Menu-Framework-3-API.git lib/SKSE-Menu-Framework-3-API
+
+          if (-not (Test-Path "lib/CommonLibSSE-NG")) {
+            throw "CommonLibSSE-NG missing"
+          }
+
+          if (-not (Test-Path "lib/SKSE-Menu-Framework-3-API")) {
+            throw "SKSE Menu Framework API missing"
+          }
+
+      - name: Locate Visual Studio
+        id: vs
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+
+          if (-not $vsPath) {
+            throw "MSVC compiler not found"
+          }
+
+          "vs_path=$vsPath" >> $env:GITHUB_OUTPUT
+
+      - name: Build RaceMenu Atelier
+        shell: pwsh
+        env:
+          VS_PATH: ${{ steps.vs.outputs.vs_path }}
+        run: |
+          $devCmd = Join-Path $env:VS_PATH "Common7\Tools\VsDevCmd.bat"
+          $envLines = cmd /c "`"$devCmd`" -arch=x64 -host_arch=x64 && set"
+
+          foreach ($line in $envLines) {
+            if ($line -match '^([^=]+)=(.*)$') {
+              [Environment]::SetEnvironmentVariable($matches[1], $matches[2], "Process")
+            }
+          }
+
+          where.exe cl
+          xmake --version
+
+          xmake f -y -m releasedbg --skyrim_vr=n --skse_patch_safety=n
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "xmake configuration failed"
+          }
+
+          xmake build -y RaceMenuAtelier
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Build failed"
+          }
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: RaceMenuAtelier-Skyrim-AE
+          path: |
+            build/**/*.dll
+            build/**/*.pdb
+          if-no-files-found: warn
+          retention-days: 14
